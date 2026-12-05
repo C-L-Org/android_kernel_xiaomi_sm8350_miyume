@@ -66,6 +66,12 @@
 #include "ebitmap.h"
 #include "audit.h"
 
+#ifdef CONFIG_KSU_SUSFS
+extern bool susfs_is_current_ksu_domain(void);
+extern bool susfs_is_sus_type_rcu(u32 sid);
+extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 /* Policy capability names */
 const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
 	"network_peer_controls",
@@ -1194,6 +1200,9 @@ void security_compute_av_user(struct selinux_state *state,
 
 	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
 				  NULL);
+#ifdef CONFIG_KSU_SUSFS
+	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type, tclass, &avd->allowed);
+#endif // #ifdef CONFIG_KSU_SUSFS
  out:
 	read_unlock(&state->ss->policy_rwlock);
 	return;
@@ -1450,6 +1459,15 @@ static int string_to_context_struct(struct policydb *pol,
 	*p++ = 0;
 
 	typdatum = hashtab_search(pol->p_types.table, scontextp);
+#ifdef CONFIG_KSU_SUSFS
+	if (typdatum && !typdatum->attribute) {
+		if (likely(susfs_is_sus_type_rcu(typdatum->value)))
+			goto out;
+		goto orig_flow;
+	}
+	goto out;
+orig_flow:
+#endif // #ifdef CONFIG_KSU_SUSFS
 	if (!typdatum || typdatum->attribute)
 		goto out;
 
@@ -3808,3 +3826,17 @@ int security_read_policy(struct selinux_state *state,
 	return 0;
 
 }
+
+#ifdef CONFIG_KSU_SUSFS
+/* SUSFS 2.4: context 瑙ｆ瀽璧板凡缁忓姞浜?sus_type 妫€鏌ョ殑 string_to_context_struct */
+int susfs_security_context_to_sid(const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp)
+{
+	return security_context_to_sid_core(&selinux_state, scontext, scontext_len,
+					    sid, SECSID_NULL, gfp, 0);
+}
+
+int susfs_security_context_str_to_sid(const char *scontext, u32 *sid, gfp_t gfp)
+{
+	return susfs_security_context_to_sid(scontext, strlen(scontext), sid, gfp);
+}
+#endif // #ifdef CONFIG_KSU_SUSFS
