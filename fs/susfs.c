@@ -2158,9 +2158,66 @@ static void susfs_run_extra_works(struct work_struct *work) {
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 }
 
+
+/* susfs avc spoof proc node: 管理器通过 open(/proc/susfs_avc_spoof) 检测 AVC 伪装能力 */
+#ifdef CONFIG_KSU_SUSFS
+static int susfs_avc_spoof_proc_open(struct inode *inode, struct file *file)
+{
+	return 0;
+}
+
+static ssize_t susfs_avc_spoof_proc_read(struct file *file, char __user *buf,
+					 size_t count, loff_t *ppos)
+{
+	char tmp[8];
+	int len;
+
+	if (*ppos != 0)
+		return 0;
+	len = snprintf(tmp, sizeof(tmp), "%d\n",
+		       static_key_enabled(&susfs_is_avc_log_spoofing_enabled) ? 1 : 0);
+	if (len > count)
+		len = count;
+	if (len <= 0 || copy_to_user(buf, tmp, len))
+		return -EFAULT;
+	*ppos += len;
+	return len;
+}
+
+static ssize_t susfs_avc_spoof_proc_write(struct file *file, const char __user *buf,
+					  size_t count, loff_t *ppos)
+{
+	char tmp[8];
+	int val;
+
+	if (count < 1 || count >= sizeof(tmp))
+		return -EINVAL;
+	if (copy_from_user(tmp, buf, count))
+		return -EFAULT;
+	tmp[count] = '\0';
+	if (kstrtoint(tmp, 0, &val))
+		return -EINVAL;
+	if (val)
+		static_branch_enable(&susfs_is_avc_log_spoofing_enabled);
+	else
+		static_branch_disable(&susfs_is_avc_log_spoofing_enabled);
+	return count;
+}
+
+static const struct file_operations susfs_avc_spoof_proc_fops = {
+	.open = susfs_avc_spoof_proc_open,
+	.read = susfs_avc_spoof_proc_read,
+	.write = susfs_avc_spoof_proc_write,
+	.llseek = noop_llseek,
+};
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 /* susfs_init */
 void susfs_init(void) {\
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
+#ifdef CONFIG_KSU_SUSFS
+	proc_create("susfs_avc_spoof", 0, NULL, &susfs_avc_spoof_proc_fops);
+#endif
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
 }
