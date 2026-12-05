@@ -53,6 +53,10 @@
 #include <linux/bsearch.h>
 #include <linux/dynamic_debug.h>
 #include <linux/audit.h>
+#ifdef CONFIG_KSU_SUSFS
+extern bool susfs_is_module_hidden(const char *name);
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 #include <uapi/linux/module.h>
 #include "module-internal.h"
 
@@ -4563,6 +4567,11 @@ static int m_show(struct seq_file *m, void *p)
 	/* We always ignore unformed modules. */
 	if (mod->state == MODULE_STATE_UNFORMED)
 		return 0;
+
+#ifdef CONFIG_KSU_SUSFS
+	if (susfs_is_module_hidden(mod->name))
+		return 0;
+#endif // #ifdef CONFIG_KSU_SUSFS
 
 	seq_printf(m, "%s %u",
 		   mod->name, mod->init_layout.size + mod->core_layout.size);
