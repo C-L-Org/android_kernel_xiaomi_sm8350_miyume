@@ -2212,11 +2212,213 @@ static const struct file_operations susfs_avc_spoof_proc_fops = {
 };
 #endif // #ifdef CONFIG_KSU_SUSFS
 
+
+/* ===== builtin: hide modules / mount prefixes ===== */
+#define SUSFS_HIDE_MODULES_MAX 16
+#define SUSFS_HIDE_MODULE_NAME_LEN 64
+#define SUSFS_HIDE_PREFIXES_MAX 16
+#define SUSFS_HIDE_PREFIX_LEN 256
+
+static char susfs_hide_module_list[SUSFS_HIDE_MODULES_MAX][SUSFS_HIDE_MODULE_NAME_LEN];
+static int susfs_hide_module_count;
+static char susfs_hide_prefix_list[SUSFS_HIDE_PREFIXES_MAX][SUSFS_HIDE_PREFIX_LEN];
+static int susfs_hide_prefix_count;
+static DEFINE_MUTEX(susfs_hide_list_mutex);
+
+bool susfs_is_module_hidden(const char *name)
+{
+	int i;
+
+	if (!name || !READ_ONCE(susfs_hide_module_count))
+		return false;
+	for (i = 0; i < SUSFS_HIDE_MODULES_MAX; i++) {
+		if (!susfs_hide_module_list[i][0])
+			break;
+		if (!strcmp(name, susfs_hide_module_list[i]))
+			return true;
+	}
+	return false;
+}
+EXPORT_SYMBOL_GPL(susfs_is_module_hidden);
+
+bool susfs_is_mount_prefix_hidden(const char *path)
+{
+	int i, len;
+
+	if (!path || !READ_ONCE(susfs_hide_prefix_count))
+		return false;
+	for (i = 0; i < SUSFS_HIDE_PREFIXES_MAX; i++) {
+		if (!susfs_hide_prefix_list[i][0])
+			break;
+		len = strlen(susfs_hide_prefix_list[i]);
+		if (len && !strncmp(path, susfs_hide_prefix_list[i], len))
+			return true;
+	}
+	return false;
+}
+EXPORT_SYMBOL_GPL(susfs_is_mount_prefix_hidden);
+
+/* parse lines from user buffer, fill list (max MAX, len LIMIT) */
+static int susfs_parse_lines(const char *buf, char list[][SUSFS_HIDE_PREFIX_LEN],
+			     int max, int *count, int line_limit)
+{
+	const char *p = buf, *end;
+	int n = 0, len;
+
+	while (*p && n < max) {
+		while (*p == '\n' || *p == '\r' || *p == ' ')
+			p++;
+		if (!*p)
+			break;
+		end = p;
+		while (*end && *end != '\n' && *end != '\r')
+			end++;
+		len = end - p;
+		if (len > 0 && len < line_limit) {
+			memcpy(list[n], p, len);
+			list[n][len] = '\0';
+			n++;
+		}
+		p = end;
+	}
+	*count = n;
+	return n;
+}
+
+/* /proc/susfs_hide_modules */
+static int susfs_hide_modules_proc_open(struct inode *inode, struct file *file)
+{
+	return 0;
+}
+
+static ssize_t susfs_hide_modules_proc_read(struct file *file, char __user *buf,
+					    size_t count, loff_t *ppos)
+{
+	char *tmp;
+	int len = 0, i;
+	ssize_t ret;
+
+	if (*ppos != 0)
+		return 0;
+	tmp = kzalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!tmp)
+		return -ENOMEM;
+	mutex_lock(&susfs_hide_list_mutex);
+	for (i = 0; i < SUSFS_HIDE_MODULES_MAX; i++) {
+		if (!susfs_hide_module_list[i][0])
+			break;
+		len += scnprintf(tmp + len, PAGE_SIZE - len, "%s\n",
+				 susfs_hide_module_list[i]);
+	}
+	mutex_unlock(&susfs_hide_list_mutex);
+	if (len > count)
+		len = count;
+	ret = copy_to_user(buf, tmp, len) ? -EFAULT : len;
+	kfree(tmp);
+	return ret;
+}
+
+static ssize_t susfs_hide_modules_proc_write(struct file *file, const char __user *buf,
+					     size_t count, loff_t *ppos)
+{
+	char *tmp;
+	int n;
+	ssize_t ret = count;
+
+	if (!count || count >= PAGE_SIZE)
+		return -EINVAL;
+	tmp = memdup_user_nul(buf, count);
+	if (IS_ERR(tmp))
+		return PTR_ERR(tmp);
+	mutex_lock(&susfs_hide_list_mutex);
+	memset(susfs_hide_module_list, 0, sizeof(susfs_hide_module_list));
+	n = susfs_parse_lines(tmp, (char (*)[SUSFS_HIDE_PREFIX_LEN])susfs_hide_module_list,
+			      SUSFS_HIDE_MODULES_MAX, &susfs_hide_module_count,
+			      SUSFS_HIDE_MODULE_NAME_LEN - 1);
+	(void)n;
+	mutex_unlock(&susfs_hide_list_mutex);
+	kfree(tmp);
+	return ret;
+}
+
+static const struct file_operations susfs_hide_modules_proc_fops = {
+	.open = susfs_hide_modules_proc_open,
+	.read = susfs_hide_modules_proc_read,
+	.write = susfs_hide_modules_proc_write,
+	.llseek = noop_llseek,
+};
+
+/* /proc/susfs_hide_mounts */
+static int susfs_hide_mounts_proc_open(struct inode *inode, struct file *file)
+{
+	return 0;
+}
+
+static ssize_t susfs_hide_mounts_proc_read(struct file *file, char __user *buf,
+					   size_t count, loff_t *ppos)
+{
+	char *tmp;
+	int len = 0, i;
+	ssize_t ret;
+
+	if (*ppos != 0)
+		return 0;
+	tmp = kzalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!tmp)
+		return -ENOMEM;
+	mutex_lock(&susfs_hide_list_mutex);
+	for (i = 0; i < SUSFS_HIDE_PREFIXES_MAX; i++) {
+		if (!susfs_hide_prefix_list[i][0])
+			break;
+		len += scnprintf(tmp + len, PAGE_SIZE - len, "%s\n",
+				 susfs_hide_prefix_list[i]);
+	}
+	mutex_unlock(&susfs_hide_list_mutex);
+	if (len > count)
+		len = count;
+	ret = copy_to_user(buf, tmp, len) ? -EFAULT : len;
+	kfree(tmp);
+	return ret;
+}
+
+static ssize_t susfs_hide_mounts_proc_write(struct file *file, const char __user *buf,
+					    size_t count, loff_t *ppos)
+{
+	char *tmp;
+	int n;
+	ssize_t ret = count;
+
+	if (!count || count >= PAGE_SIZE)
+		return -EINVAL;
+	tmp = memdup_user_nul(buf, count);
+	if (IS_ERR(tmp))
+		return PTR_ERR(tmp);
+	mutex_lock(&susfs_hide_list_mutex);
+	memset(susfs_hide_prefix_list, 0, sizeof(susfs_hide_prefix_list));
+	n = susfs_parse_lines(tmp, susfs_hide_prefix_list,
+			      SUSFS_HIDE_PREFIXES_MAX, &susfs_hide_prefix_count,
+			      SUSFS_HIDE_PREFIX_LEN - 1);
+	(void)n;
+	mutex_unlock(&susfs_hide_list_mutex);
+	kfree(tmp);
+	return ret;
+}
+
+static const struct file_operations susfs_hide_mounts_proc_fops = {
+	.open = susfs_hide_mounts_proc_open,
+	.read = susfs_hide_mounts_proc_read,
+	.write = susfs_hide_mounts_proc_write,
+	.llseek = noop_llseek,
+};
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 /* susfs_init */
 void susfs_init(void) {\
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
 #ifdef CONFIG_KSU_SUSFS
 	proc_create("susfs_avc_spoof", 0, NULL, &susfs_avc_spoof_proc_fops);
+	proc_create("susfs_hide_modules", 0, NULL, &susfs_hide_modules_proc_fops);
+	proc_create("susfs_hide_mounts", 0, NULL, &susfs_hide_mounts_proc_fops);
 #endif
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
