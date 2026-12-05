@@ -358,6 +358,14 @@ static void susfs_run_sus_path_loop(void) {
 }
 
 
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+/* 5.4 兼容：readdir.c 的 sus_path 过滤仍调用 */
+int susfs_get_data_path(struct path *path)
+{
+	return kern_path("/data", LOOKUP_FOLLOW, path);
+}
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+
 bool susfs_is_uid_allowed_for_sus_path(uid_t uid);
 
 __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode)
@@ -2442,7 +2450,7 @@ static int watch_one_dir(struct watch_dir *wd)
 }
 
 /*
- * fsnotify handler — runs inside an SRCU read section held by fsnotify().
+ * fsnotify handler 鈥?runs inside an SRCU read section held by fsnotify().
  * Must not block or call fsnotify_destroy_group() (which internally calls
  * synchronize_srcu on the same SRCU struct, causing a permanent deadlock).
  * Cleanup is deferred to a delayed_work that runs outside the SRCU context.
