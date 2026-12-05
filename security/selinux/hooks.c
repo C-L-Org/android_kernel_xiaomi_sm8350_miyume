@@ -6668,7 +6668,7 @@ static int susfs_selinux_setprocattr(const char *name, void *value, size_t size)
 
 				return error;
 			}
-			error = security_context_to_sid_force(value, size, &sid);
+			error = security_context_to_sid_force(&selinux_state, value, size, &sid);
 		}
 		if (error)
 			return error;
