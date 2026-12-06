@@ -1,6 +1,7 @@
 #include <linux/version.h>
 #include <linux/cred.h>
 #include <linux/fs.h>
+#include <linux/proc_fs.h>
 #include <linux/slab.h>
 #include <linux/seq_file.h>
 #include <linux/printk.h>
@@ -2041,7 +2042,7 @@ static int watch_one_dir(struct watch_dir *wd)
 }
 
 /*
- * fsnotify handler 鈥?runs inside an SRCU read section held by fsnotify().
+ * fsnotify handler 閳?runs inside an SRCU read section held by fsnotify().
  * Must not block or call fsnotify_destroy_group() (which internally calls
  * synchronize_srcu on the same SRCU struct, causing a permanent deadlock).
  * Cleanup is deferred to a delayed_work that runs outside the SRCU context.
@@ -2159,7 +2160,7 @@ static void susfs_run_extra_works(struct work_struct *work) {
 }
 
 
-/* susfs avc spoof proc node: 绠＄悊鍣ㄩ€氳繃 open(/proc/susfs_avc_spoof) 妫€娴?AVC 浼鑳藉姏 */
+/* susfs avc spoof proc node: 缁狅紕鎮婇崳銊┾偓姘崇箖 open(/proc/susfs_avc_spoof) 濡偓濞?AVC 娴碱亣顥婇懗钘夊 */
 #ifdef CONFIG_KSU_SUSFS
 static int susfs_avc_spoof_proc_open(struct inode *inode, struct file *file)
 {
@@ -2410,7 +2411,6 @@ static const struct file_operations susfs_hide_mounts_proc_fops = {
 	.write = susfs_hide_mounts_proc_write,
 	.llseek = noop_llseek,
 };
-#endif // #ifdef CONFIG_KSU_SUSFS
 
 /* susfs_init */
 void susfs_init(void) {\
