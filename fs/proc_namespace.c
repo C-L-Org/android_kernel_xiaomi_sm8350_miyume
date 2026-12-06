@@ -24,7 +24,7 @@
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 extern bool susfs_is_current_ksu_domain(void);
 extern struct static_key_false susfs_is_hide_sus_mnts_for_non_su_procs_enabled;
-extern bool susfs_is_mount_prefix_hidden(const char *path);
+
 #endif
 
 static __poll_t mounts_poll(struct file *file, poll_table *wait)
@@ -147,17 +147,7 @@ static int show_mountinfo(struct seq_file *m, struct vfsmount *mnt)
 	struct path mnt_path = { .dentry = mnt->mnt_root, .mnt = mnt };
 	int err;
 
-	{
-		char *p_buf = (char *)__get_free_page(GFP_KERNEL);
-		if (p_buf) {
-			char *p_path = d_path(&mnt_path, p_buf, PAGE_SIZE);
-			if (!IS_ERR(p_path) && susfs_is_mount_prefix_hidden(p_path)) {
-				free_page((unsigned long)p_buf);
-				return 0;
-			}
-			free_page((unsigned long)p_buf);
-		}
-	}
+
 	seq_printf(m, "%i %i %u:%u ", r->mnt_id, r->mnt_parent->mnt_id,
 		   MAJOR(sb->s_dev), MINOR(sb->s_dev));
 	if (sb->s_op->show_path) {
@@ -271,17 +261,7 @@ static int susfs_show_vfsmnt(struct seq_file *m, struct vfsmount *mnt)
 	if (r->mnt_id >= DEFAULT_KSU_MNT_ID)
 		return 0;
 
-	{
-		char *p_buf = (char *)__get_free_page(GFP_KERNEL);
-		if (p_buf) {
-			char *p_path = d_path(&mnt_path, p_buf, PAGE_SIZE);
-			if (!IS_ERR(p_path) && susfs_is_mount_prefix_hidden(p_path)) {
-				free_page((unsigned long)p_buf);
-				return 0;
-			}
-			free_page((unsigned long)p_buf);
-		}
-	}
+
 
 	if (sb->s_op->show_devname) {
 		err = sb->s_op->show_devname(m, mnt_path.dentry);
