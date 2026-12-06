@@ -11,6 +11,7 @@
 #include <linux/nsproxy.h>
 #include <linux/security.h>
 #include <linux/fs_struct.h>
+#include <linux/dcache.h>
 #include <linux/sched/task.h>
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 #include <linux/susfs_def.h>
@@ -24,6 +25,31 @@
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 extern bool susfs_is_current_ksu_domain(void);
 extern struct static_key_false susfs_is_hide_sus_mnts_for_non_su_procs_enabled;
+extern bool susfs_is_mount_prefix_hidden(const char *path);
+
+/*
+ * 挂载前缀过滤：show callback 在 namespace_lock 内执行，不能睡眠。
+ * 用 GFP_ATOMIC 拿页 + d_path 只读遍历（d_path 只拿 rename_lock 读序，
+ * 不与 namespace_lock 反向嵌套），避免之前 GFP_KERNEL 的死锁。
+ */
+static bool susfs_mount_prefix_hidden(struct vfsmount *mnt)
+{
+	char *p_buf;
+	char *p_path;
+	bool hidden = false;
+
+	if (!mnt)
+		return false;
+	p_buf = (char *)__get_free_page(GFP_ATOMIC);
+	if (!p_buf)
+		return false;
+	p_path = d_path(&(struct path){ .mnt = mnt, .dentry = mnt->mnt_root },
+			p_buf, PAGE_SIZE);
+	if (!IS_ERR(p_path))
+		hidden = susfs_is_mount_prefix_hidden(p_path);
+	free_page((unsigned long)p_buf);
+	return hidden;
+}
 
 #endif
 
@@ -261,6 +287,9 @@ static int susfs_show_vfsmnt(struct seq_file *m, struct vfsmount *mnt)
 	if (r->mnt_id >= DEFAULT_KSU_MNT_ID)
 		return 0;
 
+	if (susfs_mount_prefix_hidden(mnt))
+		return 0;
+
 
 
 	if (sb->s_op->show_devname) {
@@ -300,6 +329,9 @@ static int susfs_show_mountinfo(struct seq_file *m, struct vfsmount *mnt)
 	int err;
 
 	if (r->mnt_id >= DEFAULT_KSU_MNT_ID)
+		return 0;
+
+	if (susfs_mount_prefix_hidden(mnt))
 		return 0;
 
 	seq_printf(m, "%i %i %u:%u ", r->mnt_id, r->mnt_parent->mnt_id,
