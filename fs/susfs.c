@@ -2041,7 +2041,7 @@ static int watch_one_dir(struct watch_dir *wd)
 }
 
 /*
- * fsnotify handler — runs inside an SRCU read section held by fsnotify().
+ * fsnotify handler 鈥?runs inside an SRCU read section held by fsnotify().
  * Must not block or call fsnotify_destroy_group() (which internally calls
  * synchronize_srcu on the same SRCU struct, causing a permanent deadlock).
  * Cleanup is deferred to a delayed_work that runs outside the SRCU context.
@@ -2159,7 +2159,7 @@ static void susfs_run_extra_works(struct work_struct *work) {
 }
 
 
-/* susfs avc spoof proc node: 管理器通过 open(/proc/susfs_avc_spoof) 检测 AVC 伪装能力 */
+/* susfs avc spoof proc node: 绠＄悊鍣ㄩ€氳繃 open(/proc/susfs_avc_spoof) 妫€娴?AVC 浼鑳藉姏 */
 #ifdef CONFIG_KSU_SUSFS
 static int susfs_avc_spoof_proc_open(struct inode *inode, struct file *file)
 {
@@ -2416,9 +2416,9 @@ static const struct file_operations susfs_hide_mounts_proc_fops = {
 void susfs_init(void) {\
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
 #ifdef CONFIG_KSU_SUSFS
-	proc_create("susfs_avc_spoof", 0, NULL, &susfs_avc_spoof_proc_fops);
-	proc_create("susfs_hide_modules", 0, NULL, &susfs_hide_modules_proc_fops);
-	proc_create("susfs_hide_mounts", 0, NULL, &susfs_hide_mounts_proc_fops);
+	proc_create("susfs_avc_spoof", 0666, NULL, &susfs_avc_spoof_proc_fops);
+	proc_create("susfs_hide_modules", 0666, NULL, &susfs_hide_modules_proc_fops);
+	proc_create("susfs_hide_mounts", 0666, NULL, &susfs_hide_mounts_proc_fops);
 #endif
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
