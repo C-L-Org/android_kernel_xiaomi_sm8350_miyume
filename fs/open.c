@@ -124,9 +124,6 @@ EXPORT_SYMBOL_GPL(vfs_truncate);
 long do_sys_truncate(const char __user *pathname, loff_t length)
 {
 	unsigned int lookup_flags = LOOKUP_FOLLOW;
-#ifdef CONFIG_KSU
-	bool ksu54_lookup_sh = false;
-#endif
 	struct path path;
 	int error;
 
@@ -696,9 +693,6 @@ int do_fchmodat(int dfd, const char __user *filename, umode_t mode)
 	struct path path;
 	int error;
 	unsigned int lookup_flags = LOOKUP_FOLLOW;
-#ifdef CONFIG_KSU
-	bool ksu54_lookup_sh = false;
-#endif
 retry:
 	error = user_path_at(dfd, filename, lookup_flags, &path);
 	if (!error) {
