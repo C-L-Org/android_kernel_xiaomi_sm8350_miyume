@@ -240,6 +240,9 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 	struct path path;
 	int error = -EINVAL;
 	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
+#ifdef CONFIG_KSU
+	bool ksu54_lookup_sh = false;
+#endif
 
 #ifdef CONFIG_KSU
 	/* FinaSU >= 1.6 signature; getname() only for the sucompat target. */
@@ -252,11 +255,9 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 			struct filename *ksu54_fn = getname(filename);
 			if (!IS_ERR(ksu54_fn)) {
 				ksu_handle_stat(&dfd, &ksu54_fn, &flags);
-				/* ksu54_sh_swap: /system/bin/su -> /system/bin/sh 等长原地改写；
-				 * 直调修改的是 getname 临时对象，putname 后即失效，
-				 * 必须改写调用者传入的用户态字符串 vfs 才会看到 sh。 */
+				/* Lookup substitution must never mutate the caller path. */
 				if (!strcmp(ksu54_fn->name, "/system/bin/sh"))
-					copy_to_user((void __user *)filename, "/system/bin/sh", 14);
+					ksu54_lookup_sh = true;
 				putname(ksu54_fn);
 			}
 		}
@@ -275,6 +276,11 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 		lookup_flags |= LOOKUP_EMPTY;
 
 retry:
+#ifdef CONFIG_KSU
+	if (ksu54_lookup_sh)
+		error = kern_path("/system/bin/sh", lookup_flags, &path);
+	else
+#endif
 	error = user_path_at(dfd, filename, lookup_flags, &path);
 	if (error)
 		goto out;

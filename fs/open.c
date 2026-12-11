@@ -124,6 +124,9 @@ EXPORT_SYMBOL_GPL(vfs_truncate);
 long do_sys_truncate(const char __user *pathname, loff_t length)
 {
 	unsigned int lookup_flags = LOOKUP_FOLLOW;
+#ifdef CONFIG_KSU
+	bool ksu54_lookup_sh = false;
+#endif
 	struct path path;
 	int error;
 
@@ -436,6 +439,9 @@ long do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 	struct inode *inode;
 	int res;
 	unsigned int lookup_flags = LOOKUP_FOLLOW;
+#ifdef CONFIG_KSU
+	bool ksu54_lookup_sh = false;
+#endif
 	const struct cred *old_cred = NULL;
 
 #ifdef CONFIG_KSU
@@ -452,11 +458,9 @@ long do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 			struct filename *ksu54_fn = getname(filename);
 			if (!IS_ERR(ksu54_fn)) {
 				ksu_handle_faccessat(&dfd, &ksu54_fn, &mode, NULL);
-				/* ksu54_sh_swap: /system/bin/su -> /system/bin/sh 等长原地改写；
-				 * 直调修改的是 getname 临时对象，putname 后即失效，
-				 * 必须改写调用者传入的用户态字符串 vfs 才会看到 sh。 */
+				/* Lookup substitution must never mutate the caller path. */
 				if (!strcmp(ksu54_fn->name, "/system/bin/sh"))
-					copy_to_user((void __user *)filename, "/system/bin/sh", 14);
+					ksu54_lookup_sh = true;
 				putname(ksu54_fn);
 			}
 		}
@@ -478,6 +482,11 @@ long do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 			return -ENOMEM;
 	}
 retry:
+#ifdef CONFIG_KSU
+	if (ksu54_lookup_sh)
+		res = kern_path("/system/bin/sh", lookup_flags, &path);
+	else
+#endif
 	res = user_path_at(dfd, filename, lookup_flags, &path);
 	if (res)
 		goto out;
@@ -687,6 +696,9 @@ int do_fchmodat(int dfd, const char __user *filename, umode_t mode)
 	struct path path;
 	int error;
 	unsigned int lookup_flags = LOOKUP_FOLLOW;
+#ifdef CONFIG_KSU
+	bool ksu54_lookup_sh = false;
+#endif
 retry:
 	error = user_path_at(dfd, filename, lookup_flags, &path);
 	if (!error) {
