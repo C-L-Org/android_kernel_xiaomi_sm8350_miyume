@@ -1961,7 +1961,20 @@ static int do_execveat_common(int fd, struct filename *filename,
 	int preinit_fd = 0;
 #endif
 #ifdef CONFIG_KSU_SUSFS
-	/* sucompat is required even after SUSFS mount detachment. */
+	/* Preserve the SUSFS exec bypass for ordinary hidden-app execs.
+	 * Only a su candidate may reach sucompat, whose own authorization
+	 * check must succeed before any redirection or credential change.
+	 */
+	if (likely(susfs_is_current_proc_umounted())) {
+		const char *base;
+
+		if (IS_ERR_OR_NULL(filename) || !filename->name[0])
+			goto orig_flow;
+		base = strrchr(filename->name, '/');
+		base = base ? base + 1 : filename->name;
+		if (strcmp(base, "su"))
+			goto orig_flow;
+	}
 	if (static_branch_likely(&ksu_su_compat_enabled)) {
 		if (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted))
 			is_su_session = !ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
@@ -1969,6 +1982,7 @@ static int do_execveat_common(int fd, struct filename *filename,
 			is_su_session = !ksu_handle_execveat_sucompat(&fd, &filename, &argv,
 								     &envp, &flags);
 	}
+orig_flow:
 #elif defined(CONFIG_KSU)
 	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 #endif
@@ -1982,8 +1996,6 @@ static int do_execveat_common(int fd, struct filename *filename,
 		ksu54_ret = __do_execve_file(fd, filename, argv, envp, flags, NULL);
 #ifdef CONFIG_KSU_SUSFS
 		if (is_su_session) {
-			pr_info_ratelimited("ksu54: su exec ret=%d uid=%u euid=%u\n",
-				ksu54_ret, current_uid().val, current_euid().val);
 			int ksu54_rc = ksu_handle_post_execveat_sucompat(&fd, &filename, &argv,
 								     &envp, &flags, &ksu54_ret);
 			if (ksu54_rc)
