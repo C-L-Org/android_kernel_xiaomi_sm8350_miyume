@@ -13,7 +13,6 @@
 #include "sde_encoder.h"
 #include "msm_cooling_device.h"
 #include <linux/backlight.h>
-#include <linux/jiffies.h>
 #include <linux/string.h>
 #include "dsi_drm.h"
 #include "dsi_display.h"
@@ -114,34 +113,6 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 	}
 
 	brightness = bd->props.brightness;
-
-	/*
-	 * venus: damp transient automatic-brightness dips.
-	 * On this device the vendor sensor notifier can drive the ambient light
-	 * report to 0 lux for a single sample, which makes the framework request a
-	 * hard drop to its minimum brightness and then bounce back. Keep the last
-	 * valid level when a much darker level arrives immediately after a brighter
-	 * one; real day/night transitions still apply because they arrive slowly or
-	 * after the window expires.
-	 */
-	{
-		static int venus_bl_last_level = -1;
-		static unsigned long venus_bl_last_jiffies;
-
-		if ((brightness > 0) && (venus_bl_last_level > 0) &&
-		    (brightness * 100 < venus_bl_last_level * 40) &&
-		    time_before(jiffies,
-				venus_bl_last_jiffies + msecs_to_jiffies(1500))) {
-			SDE_DEBUG("venus: damp bl dip %d -> %d, keep %d\n",
-				venus_bl_last_level, brightness,
-				venus_bl_last_level);
-			brightness = venus_bl_last_level;
-			bd->props.brightness = venus_bl_last_level;
-		} else {
-			venus_bl_last_level = brightness;
-			venus_bl_last_jiffies = jiffies;
-		}
-	}
 
 	if ((bd->props.power != FB_BLANK_UNBLANK) ||
 			(bd->props.state & BL_CORE_FBBLANK) ||
