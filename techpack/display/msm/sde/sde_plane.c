@@ -2518,7 +2518,7 @@ static int _sde_plane_validate_shared_crtc(struct sde_plane *psde,
 {
 	struct sde_kms *sde_kms;
 	struct sde_splash_display *splash_display;
-	int i, j;
+	int i, j, k;
 
 	sde_kms = _sde_plane_get_kms(&psde->base);
 
@@ -2527,6 +2527,26 @@ static int _sde_plane_validate_shared_crtc(struct sde_plane *psde,
 
 	for (i = 0; i < MAX_DSI_DISPLAYS; i++) {
 		splash_display = &sde_kms->splash_data.splash_display[i];
+
+		/*
+		 * 若设备树只声明了一份 splash_region，而 dsi display 有多个
+		 * (star：num_displays=2 / num_regions=1)，_sde_kms_get_splash_data()
+		 * 会让后续 display 全部指向同一块 splash 内存，它们解析出来的
+		 * pipes[] 与首个 display 完全相同。此时若逐个 display 都做本校验，
+		 * 首个 display 的 crtc 提交会被后续 display 的"共享 pipes"误判为
+		 * "used in cont-splash" 而一直返回 -EINVAL —— commit 永远失败，
+		 * cont-splash 也就永远关不掉，屏幕停在最后一帧（每帧一条
+		 * [sde error] plane:XX used in cont-splash on crtc:YY）。
+		 * 共享同一块 splash 内存时，只以首个使用者为准。
+		 */
+		for (k = 0; k < i; k++) {
+			if (sde_kms->splash_data.splash_display[k].splash &&
+					sde_kms->splash_data.splash_display[k].splash ==
+					splash_display->splash)
+				break;
+		}
+		if (k != i)
+			continue;
 
 		if (splash_display && splash_display->cont_splash_enabled &&
 			splash_display->encoder &&
