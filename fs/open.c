@@ -343,10 +343,15 @@ SYSCALL_DEFINE4(fallocate, int, fd, int, mode, loff_t, offset, loff_t, len)
 	return ksys_fallocate(fd, mode, offset, len);
 }
 
-#ifdef CONFIG_KSU
+#ifdef CONFIG_KSU_SUSFS
+extern struct static_key_true ksu_su_compat_enabled;
+extern bool __ksu_is_allow_uid_for_current(uid_t uid);
+extern int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode,
+				int *__unused_flags);
+#elif defined(CONFIG_KSU)
 extern int ksu_handle_faccessat(int *dfd,
-				struct filename **filename, int *mode,
-				int *unused_flags);
+				const char __user **filename_user, int *mode,
+				int *flags);
 #endif
 
 /*
@@ -437,30 +442,12 @@ long do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 	int res;
 	unsigned int lookup_flags = LOOKUP_FOLLOW;
 	const struct cred *old_cred = NULL;
+#ifdef CONFIG_KSU_SUSFS
+	struct filename *fname = NULL;
+#endif
 
-#ifdef CONFIG_KSU
-	/*
-	 * FinaSU >= 1.6 wants struct filename **; only pay for getname() when the
-	 * path actually looks like the sucompat target, so hot paths stay cheap.
-	 */
-	if (filename) {
-		char ksu54_name[16] = {0};
-		long ksu54_n = strncpy_from_user(ksu54_name, filename,
-						    sizeof(ksu54_name) - 1);
-		if (ksu54_n == 14 && !strcmp(ksu54_name, "/system/bin/su")) {
-			pr_info_ratelimited("ksu54: sucompat hit (faccessat)\n");
-			struct filename *ksu54_fn = getname(filename);
-			if (!IS_ERR(ksu54_fn)) {
-				ksu_handle_faccessat(&dfd, &ksu54_fn, &mode, NULL);
-				/* ksu54_sh_swap: /system/bin/su -> /system/bin/sh 等长原地改写；
-				 * 直调修改的是 getname 临时对象，putname 后即失效，
-				 * 必须改写调用者传入的用户态字符串 vfs 才会看到 sh。 */
-				if (!strcmp(ksu54_fn->name, "/system/bin/sh"))
-					copy_to_user((void __user *)filename, "/system/bin/sh", 14);
-				putname(ksu54_fn);
-			}
-		}
-	}
+#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS)
+	ksu_handle_faccessat(&dfd, &filename, &mode, &flags);
 #endif
 
 	if (mode & ~S_IRWXO)
@@ -478,7 +465,23 @@ long do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 			return -ENOMEM;
 	}
 retry:
+#ifdef CONFIG_KSU_SUSFS
+	fname = getname_flags(filename, lookup_flags, NULL);
+
+	if (likely(susfs_is_current_proc_no_su()))
+		goto orig_flow;
+
+	if (static_branch_likely(&ksu_su_compat_enabled)) {
+		if (unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
+			ksu_handle_faccessat(&dfd, &fname, &mode, NULL);
+	}
+
+orig_flow:
+	res = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
+	// no putname(fname) here as filename_lookup() has it done for us already;
+#else
 	res = user_path_at(dfd, filename, lookup_flags, &path);
+#endif
 	if (res)
 		goto out;
 
@@ -1235,20 +1238,12 @@ struct file *file_open_root(struct dentry *dentry, struct vfsmount *mnt,
 }
 EXPORT_SYMBOL(file_open_root);
 
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-extern struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode);
-#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-
 static long do_sys_openat2(int dfd, const char __user *filename,
 			   struct open_how *how)
 {
 	struct open_flags op;
 	int fd = build_open_flags(how, &op);
 	struct filename *tmp;
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-	struct filename *fake_filename = NULL;
-	bool is_inode_open_redirect = false;
-#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 
 	if (fd)
 		return fd;
@@ -1258,26 +1253,8 @@ static long do_sys_openat2(int dfd, const char __user *filename,
 		return PTR_ERR(tmp);
 
 	fd = get_unused_fd_flags(how->flags);
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-retry:
-#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	if (fd >= 0) {
 		struct file *f = do_filp_open(dfd, tmp, &op);
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-		if (!is_inode_open_redirect && f && !IS_ERR(f)) {
-			struct inode *inode = file_inode(f);
-			if (SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode)) {
-				fake_filename = susfs_open_redirect_spoof_do_sys_openat(inode);
-				if (fake_filename && !IS_ERR(fake_filename)) {
-					is_inode_open_redirect = true;
-					filp_close(f, NULL);
-					putname(tmp);
-					tmp = fake_filename;
-					goto retry;
-				}
-			}
-		}
-#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 		if (IS_ERR(f)) {
 			put_unused_fd(fd);
 			fd = PTR_ERR(f);
